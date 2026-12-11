@@ -110,3 +110,20 @@ D:/PythonEnvs/ashare-news-event/Scripts/python.exe -m pip install -r requirement
 每轮输出在 `runs/*-a-executable-144h/`，包括模型、训练标签、108对复核表、1000条新闻重评分、九组验证结果及三版比较。附加使用相同V2交易规则的控制组，以隔离 A 筛选与交易参数的差异；原模型、旧表和旧回测保持不变。原测试数据已被查看，本轮仍为回顾性时间留出。
 
 本地的 `reports/executable_a_144h_comparison.md` 保存 144 小时重训比较与权重，`reports/executable_a_144h_news_108.md` 保存 108 行可执行目标复核。重训版验证风险表现仍未优于专家规则，三版冻结动作为现金；留出候选回放结果不作为实际部署收益。
+
+## 增量大轮与共享资金账户
+
+本机研究目录具有原始 `data/` 和 `runs/` 时，可用以下命令执行 `configs/incremental_cycle.json` 中固定的首批方案。`-Output` 可指定审查用的独立目录。默认输出位于 `runs/20261211-incremental-cycle-01/`。
+
+```powershell
+./run.ps1 cycle -Stage prepare
+./run.ps1 cycle -Stage develop
+./run.ps1 cycle -Stage freeze
+./run.ps1 cycle -Stage evaluate
+```
+
+先登记日期边界、旧来源和三轮假设。正式候选来自财联社免费历史接口，正文压缩存于 `data/screened/news.sqlite`，使用和暴露记录写入 `data/used/usage.sqlite`。验证期以同一份新闻流和共享十万元账户比较三版策略。三轮依次测试增量等权拟合、按已知纳入概率加权、训练周块符号稳定性收缩。另保留旧样本同引擎重标注对照和分层随机对照。
+
+`freeze` 核对原数据指纹、训练标签时间、账户现金和持仓，并写出冻结记录。`evaluate` 依记录开放最后时间块的行情，已完成的回放直接返回保存结果。此次留出属于回顾性评价，价格日期保护由本地程序实现。逐笔成交使用五分钟行情近似，费用和流动性按配置处理。
+
+本地的 `模拟投资结果.md` 汇总账户比较，`留出期入选新闻与模拟交易.csv` 保存候选动作及逐笔盈亏，`新增训练入选新闻.csv` 保存新入训练的新闻。源码 Release 可从 GitHub 下载相应标签，完整复现还需本机原数据、行情缓存、模型和实验目录。

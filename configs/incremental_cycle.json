@@ -1,0 +1,26 @@
+{
+  "version": "incremental-cycle-v1",
+  "split_version": "legacy-boundary-days-v1",
+  "batch_id": "incremental_20261211_01",
+  "candidate_count": 1000,
+  "training_end_exclusive": "2025-02-21",
+  "validation_end_exclusive": "2025-09-15",
+  "holdout_account_end_exclusive": "2025-12-26",
+  "explore_probability": 0.25,
+  "seed": 20231210,
+  "v2_expert_threshold": 60,
+  "legacy_run": "runs/20261210-215347",
+  "legacy_model_run": "runs/20261211-154459-a-executable-144h",
+  "account": {
+    "initial_cash": 100000,
+    "event_budget": 10000,
+    "max_position_fraction": 0.1,
+    "max_positions": 5,
+    "max_stocks_per_event": 3
+  },
+  "rounds": [
+    {"id": "r1", "hypothesis": "补充成熟样本后，事件等权的 V2 重训可改善同批验证账户风险目标。"},
+    {"id": "r2", "hypothesis": "保持训练集不变，为新批事件按已记录的纳入概率加权可改善验证账户风险目标。"},
+    {"id": "r3", "hypothesis": "在 R2 候选上，仅按训练周块重采样得到的符号稳定性收缩系数可改善验证账户风险目标。"}
+  ]
+}

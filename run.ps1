@@ -1,11 +1,12 @@
 param(
-    [ValidateSet('run','collect','test','recommend','train-a','score-a','export-table','evaluate-short','train-a-executable')][string]$Command = 'run',
+    [ValidateSet('run','collect','test','recommend','train-a','score-a','export-table','evaluate-short','train-a-executable','cycle')][string]$Command = 'run',
     [int]$Limit = 0,
     [string]$Model,
     [string]$News,
     [string]$StrategyAModel,
     [string]$SourceRun,
     [string]$Output,
+    [ValidateSet('prepare','prefetch','develop','freeze','evaluate')][string]$Stage = 'prepare',
     [switch]$Smoke
 )
 $ErrorActionPreference = 'Stop'
@@ -17,6 +18,10 @@ $env:PYTHONPATH = Join-Path $PSScriptRoot 'src'
 $env:PYTHONIOENCODING = 'utf-8'
 if ($Command -eq 'test') {
     & $taskPython -m unittest discover -s (Join-Path $PSScriptRoot 'tests') -v
+} elseif ($Command -eq 'cycle') {
+    $taskArguments = @('-m','ashare_event.incremental_cycle',$Stage)
+    if ($Output) { $taskArguments += @('--output',$Output) }
+    & $taskPython @taskArguments
 } else {
     $taskArguments = @('-m','ashare_event',$Command)
     if ($Limit -gt 0) { $taskArguments += @('--limit',"$Limit") }

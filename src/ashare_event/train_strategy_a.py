@@ -49,12 +49,14 @@ def event_weights(rows):
     return np.array([1.0 / counts[r['news_id']] for r in rows])
 
 
-def fit_ridge(rows, feature_names, alpha):
+def fit_ridge(rows, feature_names, alpha, sample_weights=None):
     if not rows or any(r['split'] != 'train' for r in rows):
         raise ValueError('Fitting requires training rows only')
     x = np.array([[r['features'][k] for k in feature_names] for r in rows], dtype=float)
     y = np.array([r['target'] for r in rows])
-    w = event_weights(rows)
+    w = event_weights(rows) if sample_weights is None else np.asarray(sample_weights, dtype=float)
+    if w.shape != (len(rows),) or not np.all(np.isfinite(w) & (w > 0)):
+        raise ValueError('Each training row requires a finite positive weight')
     mean = np.average(x, axis=0, weights=w)
     scale = np.sqrt(np.average((x - mean) ** 2, axis=0, weights=w))
     active = scale > 1e-9

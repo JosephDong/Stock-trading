@@ -1,0 +1,9 @@
+{
+  "version": "2026-12-10-v1",
+  "notes": "Only explicit issuer mentions or dated, sourced relationship edges are used. Current vendor stock tags are ignored.",
+  "edges": [
+    {"subjects":["华为","昇腾","鲲鹏"],"products":["昇腾","鲲鹏","芯片","服务器","算力","训练","人工智能"],"code":"sz.000034","name":"神州数码","role":"服务器产品合作伙伴","strength":0.8,"event_types":["technology","production","order","cooperation"],"known_from":"2023-07-06T00:00:00+08:00","source":"https://www.digitalchina.com/aboutus/news/details393.html","evidence":"神州鲲泰训练服务器采用鲲鹏920和昇腾910。新增芯片验证或部署需求可能传导到服务器产品，尚需订单确认。"},
+    {"subjects":["华为","昇腾"],"products":["昇腾","鲲鹏","芯片","服务器","算力","训练","人工智能"],"code":"sz.002261","name":"拓维信息","role":"通过湘江鲲鹏参与昇腾计算生态","strength":0.75,"event_types":["technology","production","order","cooperation"],"known_from":"2022-07-04T20:15:00+08:00","source":"https://hn.people.com.cn/n2/2022/0704/c356884-40023627.html","evidence":"湘江鲲鹏获昇腾整机硬件生产合作伙伴授牌。计算产品需求增加具有潜在正向传导，关系不代表已获得该事件订单。"},
+    {"subjects":["海光信息"],"products":["海光","芯片","处理器","算力"],"code":"sh.603019","name":"中科曙光","role":"海光信息联营持股经济联系","strength":0.5,"event_types":["earnings","order","production"],"known_from":"2023-08-25T23:59:59+08:00","source":"https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=9445243","evidence":"2023半年报披露海光信息27.96%权益法核算投资。只在明确经营改善事件中作为间接利益联系。"}
+  ]
+}

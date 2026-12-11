@@ -1,0 +1,19 @@
+{
+  "version": "v2-executable-net-risk-144h",
+  "holding_hours": 144,
+  "entry_signal_hours": 168,
+  "exit_before_closed_deadline": true,
+  "rules": {
+    "V1": {"entry_minutes": 30, "take_profit": 0.05, "stop_loss": 0.03},
+    "V2_expert": {"entry_minutes": 180, "take_profit": 0.03, "stop_loss": 0.02},
+    "V2_learned": {"entry_minutes": 180, "take_profit": 0.03, "stop_loss": 0.02}
+  },
+  "ridge_alphas": [1.0, 10.0, 100.0],
+  "selection_quantiles": [0.0, 0.5, 0.75],
+  "severe_loss_threshold": 0.05,
+  "realized_excess_loss_penalty": 2.0,
+  "adverse_excess_loss_penalty": 1.0,
+  "minimum_validation_filled_events": 5,
+  "seed": 20231210,
+  "bootstrap_repeats": 100
+}

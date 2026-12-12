@@ -7,6 +7,8 @@ from .labels import label_sample
 
 
 NAMES = {'V1': 'V1', 'V2_expert': 'V2专家', 'V2_old': '旧V2学习', 'V2_final': '本轮冻结V2',
+         'V3': 'V3 新增因子', 'legacy_refit': '旧样本同参数', 'pooled_refit': '新旧样本同参数',
+         'V3_r2': 'V3 概率加权', 'V3_r3': 'V3 稳定性收缩',
          'r1': '等权补样', 'r2': '抽样概率加权', 'r3': '训练周块收缩'}
 
 
@@ -65,7 +67,8 @@ def write_summary(directory, selection, development, final):
         lines.append('| %s | %s | %+.2f | %s | %s | %d／%d | %s | %s |' % (
             NAMES[key], percent(metric['total_return']), metric['ending_equity'] - metric['initial_cash'], percent(metric['max_drawdown']),
             percent(metric['tail_mean_return']), metric['filled_trades'], metric['closed_trades'],
-            '现金' if development['decisions'][key] == 'cash' else '交易', percent(final['deployment'][key]['total_return'])))
+            {'cash': '现金', 'trade': '交易', 'research_only': '研究回放'}[development['decisions'][key]],
+            '—' if development['decisions'][key] == 'research_only' else percent(final['deployment'][key]['total_return'])))
     lines += ['', '入选新闻与逐笔结果见 [CSV](留出期入选新闻与模拟交易.csv)。同交易规则对照、日净值和账本保存在本目录，`audit.json` 记录核对。', '',
               '留出期属于回顾性评价。共享目录下的价格入口按阶段和日期控制。历史分层采样对标题含上市公司进行倾斜，全市场新闻的纳入概率未知。五分钟行情用于近似执行，无法确认实际排队成交。', '',
               '平台未提供精确 token 用量。正文采样和打分由本地批处理完成，正文未送入实验调用。耗时和行情调用量以各阶段记录为准。', '']

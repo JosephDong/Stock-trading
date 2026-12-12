@@ -133,7 +133,7 @@ def run(config, limit=None):
 
 def main():
     parser = argparse.ArgumentParser(description="A-share news event research")
-    parser.add_argument("command", choices=["collect", "run", "recommend", "train-a", "score-a", "export-table", "evaluate-short", "train-a-executable"])
+    parser.add_argument("command", choices=["collect", "run", "recommend", "train-a", "score-a", "export-table", "evaluate-short", "train-a-executable", "refresh-a"])
     parser.add_argument("--config", default=str(ROOT / "configs/default.json"))
     parser.add_argument("--limit", type=int)
     parser.add_argument("--model")
@@ -146,7 +146,13 @@ def main():
     config = read_json(arguments.config)
     if arguments.strategy_a_model:
         config['strategy_a_model'] = arguments.strategy_a_model
-    if arguments.command == 'train-a-executable':
+    if arguments.command == 'refresh-a':
+        from pathlib import Path
+        from .research_a import replay_research
+        source = Path(arguments.source_run) if arguments.source_run else ROOT / 'runs/20261211-incremental-cycle-01'
+        destination = Path(arguments.output) if arguments.output else ROOT / 'runs' / (datetime.now(CHINA).strftime('%Y%m%d-%H%M%S') + '-research-a-v3')
+        print(replay_research(source, destination))
+    elif arguments.command == 'train-a-executable':
         from .train_executable_a import run as train_executable
         print(train_executable(arguments.output, arguments.smoke))
     elif arguments.command == 'evaluate-short':

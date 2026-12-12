@@ -127,3 +127,18 @@ D:/PythonEnvs/ashare-news-event/Scripts/python.exe -m pip install -r requirement
 `freeze` 核对原数据指纹、训练标签时间、账户现金和持仓，并写出冻结记录。`evaluate` 依记录开放最后时间块的行情，已完成的回放直接返回保存结果。此次留出属于回顾性评价，价格日期保护由本地程序实现。逐笔成交使用五分钟行情近似，费用和流动性按配置处理。
 
 本地的 `模拟投资结果.md` 汇总账户比较，`留出期入选新闻与模拟交易.csv` 保存候选动作及逐笔盈亏，`新增训练入选新闻.csv` 保存新入训练的新闻。源码 Release 可从 GitHub 下载相应标签，完整复现还需本机原数据、行情缓存、模型和实验目录。
+
+## 策略 A 补样重训与新因子检查
+
+新批次运行 `cycle -Stage develop` 时，程序在 `research/` 中独立保存三轮 V3 参数。原三轮 V2 继续作为对照。V3 在原有 22 个因子上增加公司公告、投资者互动披露和周末发布三项。它们仅使用当时的新闻正文与发布时间，属于待检验的候选因子。具体定义见 `configs/strategy_a_v3.json`。
+
+每轮在训练期内滚动拟合，仅纳入预测日前已完成标注的事件。三个预测时段共用模拟账户，按扣费后的日均收益和最差 20% 交易日损失选择岭回归惩罚系数和分数分位，再用完整训练集重估权重和门槛。等权为主模型，另存概率加权、稳定性收缩两轮。新模型始终参与候选回放，账户是否启用交易单独记录。时间分割无法消除历史筛选带来的偏差。
+
+已有本机归档时可离线复盘。以下示例的输出目录必须尚未创建。
+
+```powershell
+./run.ps1 refresh-a -SourceRun runs/20261211-incremental-cycle-01 -Output runs/研究复盘
+./run.ps1 score-a -StrategyAModel runs/研究复盘/model.json -News data/news_1000.json -Output runs/研究复盘/新闻重评分.json
+```
+
+`refresh-a` 读取已完成批次和已登记行情缓存，核对原交易后另存结果。查看 `研究结果.md`、`参数对照.csv` 和 `新闻与交易变化.csv`，可分别核对账户、因子系数与逐条入选差异。三轮参数保存在 `model.json`、`model_r2.json`、`model_r3.json`，各自的滚动选参记录为 `forward_search*.json`。`factor_checks.json` 在训练期逐项去掉新因子，记录信号和风险变化。复用已查看的时期只能分析历史差异，不能充当新的独立检验。

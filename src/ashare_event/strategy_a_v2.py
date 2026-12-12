@@ -15,6 +15,17 @@ def any_term(text, terms):
     return any(term in text for term in terms)
 
 
+def disclosure_features(news, candidate):
+    """Price-free disclosure cues available at the news decision time."""
+    body = news['content']
+    published = parse_time(news['published_at'])
+    weekend = published.weekday() >= 5 or (published.weekday() == 4 and published.hour >= 15)
+    announcement = re.search(re.escape(candidate['name']) + r'[^，。；：]{0,12}公告', body)
+    interaction = re.search(r'互动平台|互动易|上证[eE]互动|投资者(?:关系|提问|调研)|接受调研|投资者问答|回复投资者', body)
+    return {'issuer_announcement': float(bool(announcement)), 'investor_qa': float(bool(interaction)),
+            'weekend_release': float(weekend)}
+
+
 def pair_features(news, candidate, config, novelty=1.0):
     title, body, name = news['title'], news['content'], candidate['name']
     full = title + '。' + body
@@ -77,6 +88,8 @@ def pair_features(news, candidate, config, novelty=1.0):
              cash_commitment=float(any_term(local, ['拟投', '拟投资', '拟建设', '土地预购', '新建工厂'])),
              early_stage=float(early), negated=float(negated), limited_impact=float(limited),
              identity_mismatch=float(identity))
+    if 'issuer_announcement' in config['factors']:
+        f.update(disclosure_features(news, candidate))
     reasons = []
     if not news.get('historical_text_safe', False):
         reasons.append('正文在决策时点后修订')

@@ -64,6 +64,19 @@ def _load(db, references):
     return rows
 
 
+def screened_articles(references):
+    """Read exactly the referenced revisions without updating the screening archive."""
+    path = ROOT / 'data/screened/news.sqlite'
+    db = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
+    try:
+        rows = _load(db, references)
+        if any(digest(row['content']) != row['content_hash'] for row in rows):
+            raise ValueError('Archived article content differs from the registered hash')
+        return rows
+    finally:
+        db.close()
+
+
 def _import_history(db, root):
     paths = sorted(set(list((root / 'data').glob('news_*.json')) +
                        list((root / 'data/snapshots').glob('*.json'))))

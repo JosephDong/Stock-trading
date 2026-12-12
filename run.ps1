@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('run','collect','test','recommend','train-a','score-a','export-table','evaluate-short','train-a-executable','cycle')][string]$Command = 'run',
+    [ValidateSet('run','collect','test','recommend','train-a','score-a','export-table','evaluate-short','train-a-executable','cycle','refresh-a')][string]$Command = 'run',
     [int]$Limit = 0,
     [string]$Model,
     [string]$News,

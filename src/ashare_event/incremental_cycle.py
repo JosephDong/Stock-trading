@@ -97,7 +97,7 @@ def prepare(directory):
     return directory
 
 
-def load_split(directory, split, cycle, execution, legacy_rows=(), preflight=False):
+def load_split(directory, split, cycle, execution, legacy_rows=(), preflight=False, replay=False):
     if split == 'holdout' and not (directory / 'freeze.json').is_file():
         raise PermissionError('Holdout access requires a frozen development result')
     path = directory / ('selection_' + split + '.json')
@@ -109,17 +109,24 @@ def load_split(directory, split, cycle, execution, legacy_rows=(), preflight=Fal
     else:
         market_rows = [*rows, *legacy_rows]
     lower, upper = bounds(split, cycle, execution)
-    client = SplitMarketClient(upper)
+    if replay:
+        if split == 'holdout' and read_json(directory / 'holdout_access.json')['status'] != 'complete':
+            raise PermissionError('Replay requires a previously released period')
+        original = read_json(directory / ('market_' + split + '.json'))
+        client = SplitMarketClient(upper, original['files_sha256'])
+    else:
+        client = SplitMarketClient(upper)
     try:
         calendar = load_calendar(client, parse_time(execution['start']) - timedelta(days=12),
                                  parse_time(cycle['holdout_account_end_exclusive']) + timedelta(days=25))
         samples, coverage = covered_samples(market_rows, client, calendar, upper, execution)
-        tag = ('prefetch_' if preflight else '') + split
-        write_csv(directory / ('coverage_' + tag + '.csv'), coverage)
-        write_json(directory / ('market_' + tag + '.json'), {'new_requests': client.requests,
-                   'retrieved_at': datetime.now(CHINA).isoformat(), 'split_end_exclusive': upper.isoformat(),
-                   'files_sha256': {str(p.relative_to(ROOT)): fingerprint(p) for p in sorted(client.used_files) if p.is_file()},
-                   'coverage': dict(Counter(c['status'] for c in coverage))})
+        if not replay:
+            tag = ('prefetch_' if preflight else '') + split
+            write_csv(directory / ('coverage_' + tag + '.csv'), coverage)
+            write_json(directory / ('market_' + tag + '.json'), {'new_requests': client.requests,
+                       'retrieved_at': datetime.now(CHINA).isoformat(), 'split_end_exclusive': upper.isoformat(),
+                       'files_sha256': {str(p.relative_to(ROOT)): fingerprint(p) for p in sorted(client.used_files) if p.is_file()},
+                       'coverage': dict(Counter(c['status'] for c in coverage))})
     finally:
         client.close()
     return rows, {(s['news']['id'], s['candidate']['code']): s for s in samples}, calendar, lower, upper
@@ -177,11 +184,12 @@ def account_audit(result):
     return True
 
 
-def account_result(division, variant, model, cycle, execution, training, common=False):
+def account_result(division, variant, model, cycle, execution, training, common=False, *, fold_models=None):
     rows, available, calendar, lower, upper = division
     selected, samples, missing, uncertain = [], [], [], []
     for row in rows:
-        candidates = ranks(row['candidates'], variant, model, cycle['v2_expert_threshold'], cycle['account']['max_stocks_per_event'])
+        scoring_model = fold_models[row['id']] if fold_models is not None else model
+        candidates = ranks(row['candidates'], variant, scoring_model, cycle['v2_expert_threshold'], cycle['account']['max_stocks_per_event'])
         for candidate in candidates:
             key = (row['id'], candidate['code'])
             selected.append({'news_id': row['id'], 'code': candidate['code']})
@@ -257,6 +265,8 @@ def legacy_signals(model_dir, cycle):
 
 
 def develop(directory):
+    from .research_a import train_research, evaluate_research
+
     directory = prepare(directory)
     if (directory / 'freeze.json').exists():
         raise PermissionError('Development is closed for the frozen batch')
@@ -271,7 +281,8 @@ def develop(directory):
                    'change': 'single-stock labels for both legacy and incremental rows use the shared execution engine, including sell liquidity',
                    'comparison': 'legacy-only refit with same execution, grid, inputs and validation flow isolates sample growth',
                    'sampling_audit': 'One title used a security name unavailable at release time during recruitment; this article failed the original whitelist and was not used in scoring, labels, or trading.'})
-    raw, prices, calendar, _, train_cut = load_split(directory, 'train', cycle, execution, prior)
+    train_division = load_split(directory, 'train', cycle, execution, prior)
+    raw, prices, calendar, _, train_cut = train_division
     valid, status = label_pairs(raw, prices, calendar, train_cut, rules['V2_learned'], execution, training)
     old_rows, legacy_status = label_pairs(prior, prices, calendar, train_cut, rules['V2_learned'], execution, training)
     write_json(directory / 'training_label_status.json', [*status, *legacy_status])
@@ -287,6 +298,10 @@ def develop(directory):
         raise ValueError('Random control size or label time constraint failed')
     write_json(directory / 'training_rows.json', combined)
     write_json(directory / 'training_control_ids.json', sorted(random_ids))
+    research = train_research(directory / 'research', combined, train_division, prior, old_model, cycle, execution, training)
+    archive_usage([{'id': r['news_id'], 'code': r['code'], 'purpose': 'fit', 'split': 'train', 'label_status': 'mature',
+                    'event_group': r['event_group'], 'features_version': research['V3']['feature_config']['version'],
+                    'return_exposed': True} for r in staged], cycle['batch_id'], directory.name + '/research')
     val = load_split(directory, 'validation', cycle, execution)
     baselines = {v: account_result(val, v, old_model, cycle, execution, training) for v in BASELINES}
     common = {v: account_result(val, v, old_model, cycle, execution, training, common=True) for v in BASELINES}
@@ -328,15 +343,23 @@ def develop(directory):
     champion = 'V2_final'
     metrics[champion] = metrics[incumbent]
     models[champion] = models[incumbent]
+    # Every new fit remains replayable even when all deployment decisions are cash.
+    research_results, _ = evaluate_research(val, research, cycle, execution, training)
+    for name, result in research_results.items():
+        write_json(directory / ('validation_' + name + '.json'), result)
+        metrics[name] = result['metrics']
+    models.update(research)
+    decisions = {v: 'trade' if can_deploy(metrics[v], training) else 'cash' for v in (*BASELINES, champion)}
+    decisions.update({name: 'research_only' for name in (*research, *(r['id'] for r in rounds))})
     new_data = {'initial_train_enrollment': len(enrolled), 'new_mature_events': len(fresh_ids), 'new_mature_pairs': len(staged),
                 'legacy_train_events': len({r['event_group'] for r in old_rows}), 'legacy_train_pairs': len(old_rows),
                 'below_threshold_mature_events': len({r['news_id'] for r in staged if r['pi'] < 1}),
                 'mature_equal_count_control': len(random_ids), 'all_mature_training_events': len(mature),
                 'pair_label_status': dict(Counter(r['status'] for r in status))}
-    developed = {'champion': incumbent, 'models': {v: models[v] for v in ('V2_old', champion)}, 'rounds': rounds, 'validation': metrics,
+    developed = {'champion': incumbent, 'models': models, 'rounds': rounds, 'validation': metrics,
                  'validation_common': {v: result['metrics'] for v, result in common.items()}, 'training_counts': new_data,
                  'legacy_only_same_execution_control': legacy_result['metrics'], 'stratified_random_control': random_result['metrics'],
-                 'decisions': {v: 'trade' if can_deploy(metrics[v], training) else 'cash' for v in (*BASELINES, champion)},
+                 'decisions': decisions, 'research_candidate': 'V3',
                  'source_files_sha256': source_fingerprints(), 'training_sha256': fingerprint(directory / 'training_rows.json'),
                  'python': sys.version, 'numpy': np.__version__, 'platform': platform.platform(),
                  'git_base': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=str(ROOT), text=True).strip(),
@@ -378,8 +401,13 @@ def audit(directory, development):
         raise PermissionError('Holdout price access already observed before freezing')
     if development['source_files_sha256'] != source_fingerprints() or development['training_sha256'] != fingerprint(directory / 'training_rows.json'):
         raise ValueError('Development code or input changed before freezing')
-    for variant in (*BASELINES, *(row['id'] for row in cycle['rounds'])):
+    for variant in development['decisions']:
+        if variant == 'V2_final':
+            continue
         account_audit(read_json(directory / ('validation_' + variant + '.json')))
+    for suffix in ('', '_r2', '_r3'):
+        if development['models']['V3' + suffix] != read_json(directory / 'research' / ('model' + suffix + '.json')):
+            raise ValueError('The newly fitted research model changed before freeze')
     for row in development['rounds']:
         trial = read_json(directory / (row['id'] + '.json'))
         if len(trial['trials']) != len(training['ridge_alphas']) * len(training['selection_quantiles']):
@@ -426,12 +454,16 @@ def evaluate(directory):
     write_json(receipt, access)
     cycle, execution, training = settings()
     division = load_split(directory, 'holdout', cycle, execution)
-    variants = (*BASELINES, 'V2_final')
     models = state['models']
+    variants = tuple(state['decisions'])
+    if 'V3' in models:
+        from .research_a import enrich_events
+        division = (enrich_events(division[0]), *division[1:])
     candidate = {v: account_result(division, v, models.get(v), cycle, execution, training) for v in variants}
     common = {v: account_result(division, v, models.get(v), cycle, execution, training, common=True) for v in variants}
     cash = account_result(([], {}, *division[2:]), 'V1', None, cycle, execution, training)
-    deployment = {v: candidate[v] if state['decisions'][v] == 'trade' else cash for v in variants}
+    deployment = {v: candidate[v] if action == 'trade' else cash
+                  for v, action in state['decisions'].items() if action != 'research_only'}
     for name, results in [('candidate', candidate), ('common_v2_rule', common), ('deployment', deployment)]:
         for variant, result in results.items():
             write_json(directory / ('holdout_%s_%s.json' % (name, variant)), result)

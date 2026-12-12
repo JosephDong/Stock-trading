@@ -1,0 +1,9 @@
+{
+  "version": "strategy-a-v3-research-1",
+  "forward_starts": ["2024-06-01", "2024-09-01", "2024-12-01"],
+  "extra_factors": {
+    "issuer_announcement": "正文中公司简称附近出现公告，作为公司披露渠道的近似",
+    "investor_qa": "正文提到投资者互动平台、调研或问答",
+    "weekend_release": "北京时间周五收盘后或周末发布，可能存在较长的交易等待期"
+  }
+}

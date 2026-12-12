@@ -1,5 +1,6 @@
 """Bounded market-data access for the incremental experiment."""
 from datetime import timedelta
+from hashlib import sha256
 
 from .common import ROOT, parse_time
 from .labels import news_baseline
@@ -7,10 +8,11 @@ from .market import MarketClient, adjusted_bars
 
 
 class SplitMarketClient(MarketClient):
-    def __init__(self, end_exclusive):
+    def __init__(self, end_exclusive, cache_manifest=None):
         super().__init__()
         self.end_exclusive = end_exclusive.date().isoformat()
         self.requests = 0
+        self.cache_manifest = cache_manifest
 
     def cached(self, category, key, method, **kwargs):
         right = kwargs.get('end_date')
@@ -18,6 +20,10 @@ class SplitMarketClient(MarketClient):
             if not right or right >= self.end_exclusive:
                 raise PermissionError('Price request would cross the authorized split')
         path = ROOT / 'data/raw/market' / category / (key + '.json')
+        if self.cache_manifest is not None:
+            expected = self.cache_manifest.get(str(path.relative_to(ROOT)))
+            if not path.is_file() or sha256(path.read_bytes()).hexdigest() != expected:
+                raise PermissionError('Unregistered or altered replay input: ' + path.name)
         self.requests += int(not path.exists())
         rows = super().cached(category, key, method, **kwargs)
         if method == 'query_history_k_data_plus':

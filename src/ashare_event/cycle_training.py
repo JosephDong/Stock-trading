@@ -33,9 +33,13 @@ def label_pairs(rows, prices, calendar, cutoff, rule, execution, config):
             stop = min(cutoff, parse_time(observation['price_through']) + timedelta(days=1)) - timedelta(microseconds=1)
             budget = execution['event_capital']
             isolated = {**sample, 'news': {**row, 'candidates': [c]}}
+            acct = {'initial_cash': budget, 'event_budget': budget, 'max_position_fraction': 1,
+                    'max_positions': 1, 'max_stocks_per_event': 1, 'market_days': calendar}
+            if config.get('execution_mode'):
+                acct['execution_mode'] = config['execution_mode']
+                acct['market_days'] = [d for d in calendar if published.date() <= d <= stop.date() + timedelta(days=10)]
             result = run_account([isolated], rule, execution,
-                                 {'initial_cash': budget, 'event_budget': budget, 'max_position_fraction': 1,
-                                  'max_positions': 1, 'max_stocks_per_event': 1, 'market_days': calendar}, published, stop)
+                                 acct, published, stop)
             trade = result['trades'][0] if result['trades'] else {'status': 'unfilled', 'net_return': 0.0}
             observed_until = parse_time(trade['exit_at']) if trade['status'] == 'closed' else expires
             if trade['status'] == 'open_at_data_end' or observed_until >= cutoff or observed_until.date().isoformat() > observation['price_through']:
@@ -43,7 +47,17 @@ def label_pairs(rows, prices, calendar, cutoff, rule, execution, config):
             elif any(published.date().isoformat() <= day <= observed_until.date().isoformat() for day in observation['gap_days']):
                 event.append({**record, 'status': 'partial_market_data', 'observed_until': observed_until.isoformat()})
             else:
-                event.append({**c, **record, **executable_target(trade, config), 'status': 'mature',
+                target = executable_target(trade, config)
+                if config.get('execution_mode'):
+                    capital = trade.get('entry_cash', 0.)
+                    actual = trade.get('return_on_deployed_cash', 0.)
+                    severe = actual <= -config['severe_loss_threshold']
+                    # Keep loss severity on actual invested capital, P&L on the common event budget.
+                    penalty = config['realized_excess_loss_penalty'] * max(0., -actual-config['severe_loss_threshold'])
+                    penalty += config['adverse_excess_loss_penalty'] * target['adverse_excess_loss']
+                    target.update(deployed_return=actual, entry_cash=capital, severe=severe,
+                                  target=trade['net_return'] - penalty * capital / budget)
+                event.append({**c, **record, **target, 'status': 'mature',
                               'observed_until': observed_until.isoformat(), 'label_entry_at': trade.get('entry_at'), 'label_exit_at': trade.get('exit_at')})
         if event and all(e['status'] == 'mature' for e in event):
             valid.extend(event)

@@ -10,7 +10,7 @@ from datetime import date, datetime, time, timedelta
 from statistics import mean
 
 from .backtest import (can_trade, commission, execution_price, first_market_open,
-                       last_market_open_before, order_quantity)
+                       last_market_open_before, limit_price, order_quantity, price_limit)
 from .common import CHINA, parse_time
 
 
@@ -27,6 +27,67 @@ def _moment(value, end=False):
 def _days(values):
     return sorted({value if isinstance(value, date) and not isinstance(value, datetime)
                    else _moment(value).date() for value in values})
+
+
+_BAR = timedelta(minutes=5)
+
+
+def _last_confirmation(deadline, calendar):
+    """The last complete exchange interval on or before a natural-time deadline."""
+    opening = last_market_open_before(deadline - _BAR, calendar)
+    return opening + _BAR if opening is not None else None
+
+
+def _valid_candle(raw, day):
+    if not day or day.get('tradestatus') != '1' or raw['end'] - raw['start'] != _BAR:
+        return False
+    if not all(math.isfinite(raw[k]) and raw[k] > 0 for k in ('open', 'high', 'low', 'close', 'volume')):
+        return False
+    return (raw['low'] <= min(raw['open'], raw['close']) and
+            raw['high'] >= max(raw['open'], raw['close']))
+
+
+def _interval_fill(feed, index, side, confirmed_at, cfg):
+    """Resolve a previously committed order using only a now completed interval.
+
+    Return the interval VWAP and a share ceiling. The prior participation cap
+    limits the submitted size. The new interval can only reduce actual fills.
+    Missing or internally inconsistent observations never generate a fill.
+    """
+    if index is None or index == 0:
+        return None
+    raw = feed['raw_bars'][index]
+    prior = feed['raw_bars'][index - 1]
+    day = feed['daily'].get(raw['start'].date().isoformat())
+    if (raw['end'] != confirmed_at or prior['end'] > raw['start'] or
+            not _valid_candle(raw, day) or not can_trade(feed, index, side)):
+        return None
+    previous = float(day['preclose'])
+    ratio = price_limit(feed['candidate']['code'], day)
+    floor, ceiling = limit_price(previous, 1 - ratio), limit_price(previous, 1 + ratio)
+    if raw['low'] < floor - 1e-6 or raw['high'] > ceiling + 1e-6:
+        return None
+    # Intrabar queue priority at a limit cannot be reconstructed from OHLC.
+    if ((side == 'buy' and raw['high'] >= ceiling - 1e-6) or
+            (side == 'sell' and raw['low'] <= floor + 1e-6)):
+        return None
+    amount = float(raw.get('amount') or 0.)
+    vwap = amount / raw['volume']
+    if not math.isfinite(vwap) or not raw['low'] - 1e-6 <= vwap <= raw['high'] + 1e-6:
+        return None
+    if not math.isfinite(prior['volume']) or prior['volume'] <= 0:
+        return None
+    cap = math.floor(min(prior['volume'], raw['volume']) * cfg['participation_limit'])
+    return (vwap, cap) if cap > 0 else None
+
+
+def _interval_mark(bar, raw, day):
+    """The official daily close may differ from the final five-minute close."""
+    if bar['end'].time() == time(15):
+        close = float(day.get('close') or 0.)
+        if math.isfinite(close) and close > 0:
+            return close * (bar['open'] / raw['open'])
+    return bar['close']
 
 
 def _feed(sample):
@@ -82,6 +143,8 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
     A signal encountering account capacity is rejected, rather than deferred
     until its retrospective optimum. Market non-executability retries until the
     fixed signal expiry. Sell attempts precede buy attempts at a common timestamp.
+    In interval_confirmed mode all orders use the cash and positions known at
+    interval start and all fills are booked at interval end.
     """
     cfg = {'processing_minutes': 5, 'entry_expiry_hours': 24, 'event_capital': 10000,
            'commission_rate': .0003, 'minimum_commission': 5., 'transfer_fee_rate': .00001,
@@ -91,6 +154,13 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
     acct = {'initial_cash': 100000., 'event_budget': cfg['event_capital'],
             'max_position_fraction': .1, 'max_positions': 5, 'max_stocks_per_event': 3}
     acct.update(account_config or {})
+    mode = acct.get('execution_mode', 'opening_proxy')
+    if mode not in ('opening_proxy', 'interval_confirmed'):
+        raise ValueError('Unknown account execution mode: ' + str(mode))
+    confirmed = mode == 'interval_confirmed'
+    last_slot = _last_confirmation if confirmed else last_market_open_before
+    if confirmed and not 0 < cfg['participation_limit'] <= 1:
+        raise ValueError('Interval participation limit must be in (0, 1]')
     # Support the descriptive configuration spelling used by experiment scripts.
     acct['event_budget'] = (account_config or {}).get('event_capital', acct['event_budget'])
     acct['max_positions'] = (account_config or {}).get('max_holdings', acct['max_positions'])
@@ -160,17 +230,26 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
     for day in calendar:
         for hour, minute in [(9, 30), (13, 0)]:
             base = datetime.combine(day, time(hour, minute), tzinfo=CHINA)
-            ticks.extend(base + timedelta(minutes=5 * i) for i in range(24))
-        ticks.append(datetime.combine(day, time(15), tzinfo=CHINA))
-    ticks = sorted({t for t in ticks if left <= t <= right} | {right})
+            ticks.extend(base + _BAR * (i + int(confirmed)) for i in range(24))
+        if not confirmed:
+            ticks.append(datetime.combine(day, time(15), tzinfo=CHINA))
+    slots = {t for t in ticks if left <= t <= right}
+    ticks = sorted(slots | {right})
     pending_signals, cursor, previous_equity = [], 0, initial
     blocked_sells, partial_sells = 0, 0
     max_open, max_exposure, max_gross = 0, 0., 0.
     for at in ticks:
+        order_at = at - _BAR if confirmed else at
+        if confirmed:
+            # No simultaneous order can rely on a sale, a price move or a
+            # rejected order that will only become known at this interval end.
+            free_cash, known_equity, occupied = cash, nav(), set(positions)
         # Ingest only candles whose entire interval is already observable.
         for code in sorted(positions):
             p = positions[code]
             feed, bars = p['sample'], p['sample']['bars']
+            if confirmed and at in slots and at >= p['scheduled'] and p['pending'] is None:
+                p['pending'], p['trigger_at'] = 'holding_deadline', order_at
             while p['completed_cursor'] < len(bars) and bars[p['completed_cursor']]['end'] <= at:
                 bar = bars[p['completed_cursor']]
                 raw_bar = feed['raw_bars'][p['completed_cursor']]
@@ -179,14 +258,23 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
                     continue
                 if raw_bar['volume'] <= 0 or raw_bar['open'] <= 0:
                     continue  # Zero-volume provider placeholders are not observed prices.
-                p['mark'], p['mark_at'] = bar['close'], bar['end']
-                p['worst'] = min(p['worst'], bar['low'] / p['adjusted_entry'] - 1)
+                low, high, close = bar['low'], bar['high'], bar['close']
+                if confirmed:
+                    day = feed['daily'].get(raw_bar['start'].date().isoformat())
+                    if not _valid_candle(raw_bar, day):
+                        continue
+                    close = _interval_mark(bar, raw_bar, day)
+                    low, high = min(low, close), max(high, close)
+                p['mark'], p['mark_at'] = close, bar['end']
+                p['worst'] = min(p['worst'], low / p['adjusted_entry'] - 1)
                 if p['pending'] is None:
-                    stop = rule.get('stop_loss') is not None and bar['low'] / p['adjusted_entry'] - 1 <= -rule['stop_loss']
-                    take = rule.get('take_profit') is not None and bar['high'] / p['adjusted_entry'] - 1 >= rule['take_profit']
+                    stop = rule.get('stop_loss') is not None and low / p['adjusted_entry'] - 1 <= -rule['stop_loss']
+                    take = rule.get('take_profit') is not None and high / p['adjusted_entry'] - 1 >= rule['take_profit']
                     if stop or take:
                         p['pending'] = 'stop_loss' if stop else 'take_profit'
                         p['trigger_at'], p['ambiguous'] = bar['end'], bool(stop and take)
+            if confirmed:
+                continue
             index = feed['lookup'].get(at)
             if index is not None and feed['raw_bars'][index]['volume'] > 0 and feed['raw_bars'][index]['open'] > 0:
                 p['mark'], p['mark_at'] = bars[index]['open'], at
@@ -199,19 +287,25 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
             p = positions[code]
             if not p['pending'] or at.date() <= p['entry_time'].date():
                 continue
-            # 15:00 and an arbitrary end boundary are marking observations,
-            # not executable five-minute opening slots.
-            if not (time(9, 30) <= at.time() <= time(11, 25) or time(13) <= at.time() <= time(14, 55)):
+            if confirmed and (at not in slots or p['trigger_at'] > order_at):
+                continue
+            if not (time(9, 30) <= order_at.time() <= time(11, 25) or time(13) <= order_at.time() <= time(14, 55)):
                 continue
             feed = p['sample']
-            index = feed['lookup'].get(at)
-            blocked = index is None or feed['raw_bars'][index]['open'] <= 0 or not can_trade(feed, index, 'sell')
+            index = feed['lookup'].get(order_at)
             cap = 0
-            if not blocked:
-                previous = index - 1
-                if previous >= 0 and feed['bars'][previous]['end'] <= at:
-                    cap = math.floor(feed['raw_bars'][previous]['volume'] * cfg['participation_limit'])
-                blocked = cap <= 0
+            if confirmed:
+                fill = _interval_fill(feed, index, 'sell', at, cfg)
+                blocked = fill is None
+                if not blocked:
+                    opening, cap = fill
+            else:
+                blocked = index is None or feed['raw_bars'][index]['open'] <= 0 or not can_trade(feed, index, 'sell')
+                if not blocked:
+                    previous = index - 1
+                    if previous >= 0 and feed['bars'][previous]['end'] <= at:
+                        cap = math.floor(feed['raw_bars'][previous]['volume'] * cfg['participation_limit'])
+                    blocked = cap <= 0
             if blocked:
                 blocked_sells += 1
                 p['blocked'] += 1
@@ -230,9 +324,12 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
                 p['blocked'] += 1
                 continue
             units = min(p['units'], sold / factor)
-            opening = execution_price(feed, index, 'sell', cfg)
+            if not confirmed:
+                opening = execution_price(feed, index, 'sell', cfg)
             gross = units * factor * opening
             fee = commission(gross, cfg) + gross * (cfg['sell_stamp_duty'] + cfg['transfer_fee_rate'])
+            if confirmed:
+                fee += gross * cfg['slippage']
             cash += gross - fee
             p['units'] -= units
             p['proceeds'] += gross - fee
@@ -240,7 +337,9 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
             p['fills'] += 1
             record(at, 'sell', code=code, news_id=p['trade']['news_id'], raw_price=opening,
                    equivalent_units=units, equivalent_raw_shares=units * factor, gross=gross, fee=fee,
-                   remaining_equivalent_units=p['units'], reason=p['pending'])
+                   remaining_equivalent_units=p['units'], reason=p['pending'],
+                   **({'order_at': order_at.isoformat(), 'capacity_shares': cap,
+                       'slippage_cost': gross * cfg['slippage']} if confirmed else {}))
             if p['units'] <= 1e-8:
                 trade = p['trade']
                 profit = p['proceeds'] - p['entry_cash']
@@ -259,7 +358,7 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
             else:
                 partial_sells += 1
 
-        while cursor < len(signals) and signals[cursor]['target'] <= at:
+        while cursor < len(signals) and signals[cursor]['target'] <= order_at:
             pending_signals.append(signals[cursor])
             cursor += 1
         pending_signals.sort(key=lambda s: s['priority'])
@@ -267,27 +366,51 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
         for signal in pending_signals:
             event, feed = signal['event'], signal['sample']
             code = event['code']
+            if confirmed and at not in slots:
+                still_pending.append(signal)
+                continue
             if at > signal['expiry'] or (rule.get('entry_signal_hours') is not None and
                     at >= signal['pub'] + timedelta(hours=rule['entry_signal_hours'])):
                 event.update(status='unfilled', reason='entry_expired')
                 continue
-            if code in positions:
+            if code in (occupied if confirmed else positions):
                 event.update(status='skipped', reason='already_held_no_add_no_deadline_reset')
                 continue
-            index = feed['lookup'].get(at)
-            if index is None or index == 0 or feed['raw_bars'][index]['open'] <= 0 or not can_trade(feed, index, 'buy'):
-                event['blocked_buy_observations'] += 1
-                still_pending.append(signal)
-                continue
-            if len(positions) >= acct['max_positions']:
-                event.update(status='skipped', reason='position_count_limit')
-                continue
-            budget = min(event['budget'], nav() * acct['max_position_fraction'], cash)
-            opening = execution_price(feed, index, 'buy', cfg)
+            index = feed['lookup'].get(order_at)
+            if confirmed:
+                if len(occupied) >= acct['max_positions']:
+                    event.update(status='skipped', reason='position_count_limit')
+                    continue
+                budget = min(event['budget'], known_equity * acct['max_position_fraction'], free_cash)
+                if budget <= cfg['minimum_commission']:
+                    event.update(status='skipped', reason='cash_or_budget_below_minimum_lot')
+                    continue
+                # A broker-style notional instruction reserves cash, ticker and
+                # position count even if the subsequent bar cannot fill it.
+                free_cash -= budget
+                occupied.add(code)
+                fill = _interval_fill(feed, index, 'buy', at, cfg)
+                if fill is None or not order_quantity(fill[1], code):
+                    event['blocked_buy_observations'] += 1
+                    still_pending.append(signal)
+                    continue
+                opening, cap = fill
+                liquid = order_quantity(cap, code)
+            else:
+                if index is None or index == 0 or feed['raw_bars'][index]['open'] <= 0 or not can_trade(feed, index, 'buy'):
+                    event['blocked_buy_observations'] += 1
+                    still_pending.append(signal)
+                    continue
+                if len(positions) >= acct['max_positions']:
+                    event.update(status='skipped', reason='position_count_limit')
+                    continue
+                budget = min(event['budget'], nav() * acct['max_position_fraction'], cash)
+                opening = execution_price(feed, index, 'buy', cfg)
+                prior = feed['raw_bars'][index - 1]
+                liquid = order_quantity(prior['volume'] * cfg['participation_limit'], code) if prior['end'] <= at else 0
             quantity = order_quantity((budget - cfg['minimum_commission']) /
-                                      (opening * (1 + cfg['commission_rate'] + cfg['transfer_fee_rate'])), code)
-            prior = feed['raw_bars'][index - 1]
-            liquid = order_quantity(prior['volume'] * cfg['participation_limit'], code) if prior['end'] <= at else 0
+                                      (opening * (1 + cfg['commission_rate'] + cfg['transfer_fee_rate'] +
+                                                  (cfg['slippage'] if confirmed else 0.))), code)
             quantity = min(quantity, liquid)
             if quantity <= 0:
                 reason = 'cash_or_budget_below_minimum_lot' if liquid else 'previous_completed_bar_liquidity'
@@ -295,13 +418,15 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
                 continue
             gross = quantity * opening
             fee = commission(gross, cfg) + gross * cfg['transfer_fee_rate']
+            if confirmed:
+                fee += gross * cfg['slippage']
             if gross + fee > budget + 1e-8:
                 event.update(status='skipped', reason='cash_or_budget_including_fees')
                 continue
             adjusted, raw = feed['bars'][index], feed['raw_bars'][index]
             factor = adjusted['open'] / raw['open']
             deadline = at + timedelta(hours=rule.get('holding_hours', rule.get('holding_days', 6) * 24))
-            scheduled = last_market_open_before(deadline, calendar) if rule.get('exit_before_closed_deadline', True) else deadline
+            scheduled = last_slot(deadline, calendar) if rule.get('exit_before_closed_deadline', True) else deadline
             # Do not invent a premature deadline if the supplied calendar ends early.
             if not calendar or calendar[-1] < deadline.date():
                 scheduled = deadline
@@ -311,18 +436,25 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
                          exit_deadline=deadline.isoformat(), scheduled_exit_at=(scheduled or deadline).isoformat(),
                          earliest_sell_date=next((d.isoformat() for d in calendar if d > at.date()), None),
                          corporate_actions_method='reinvested-adjusted-equivalent-shares')
+            mark, adjusted_entry = adjusted['open'], opening * factor
+            if confirmed:
+                mark = _interval_mark(adjusted, raw, feed['daily'][order_at.date().isoformat()])
+                adjusted_entry *= 1 + cfg['slippage']
+                trade.update(entry_order_at=order_at.isoformat(), execution_mode=mode)
             trades.append(trade)
             cash -= gross + fee
             positions[code] = {'sample': feed, 'event': event, 'trade': trade, 'entry_time': at,
-                               'units': quantity / factor, 'mark': adjusted['open'], 'mark_at': at,
-                               'adjusted_entry': opening * factor, 'entry_cash': gross + fee,
-                               'completed_cursor': index, 'deadline': deadline, 'scheduled': scheduled or deadline,
+                               'units': quantity / factor, 'mark': mark, 'mark_at': at,
+                               'adjusted_entry': adjusted_entry, 'entry_cash': gross + fee,
+                               'completed_cursor': index + int(confirmed), 'deadline': deadline, 'scheduled': scheduled or deadline,
                                'pending': None, 'trigger_at': None, 'ambiguous': False,
-                               'worst': min(0., raw['open'] / opening - 1), 'proceeds': 0.,
+                               'worst': min(0., (mark / adjusted_entry if confirmed else raw['open'] / opening) - 1), 'proceeds': 0.,
                                'fees': fee, 'blocked': 0, 'first_blocked': None, 'fills': 0}
             event.update(status='filled', reason=None, entry_at=at.isoformat(), quantity=quantity)
             record(at, 'buy', code=code, news_id=event['news_id'], raw_price=opening,
-                   quantity=quantity, equivalent_units=quantity / factor, gross=gross, fee=fee, event_budget=event['budget'])
+                   quantity=quantity, equivalent_units=quantity / factor, gross=gross, fee=fee, event_budget=event['budget'],
+                   **({'order_at': order_at.isoformat(), 'capacity_shares': cap, 'reserved_cash': budget,
+                       'slippage_cost': gross * cfg['slippage']} if confirmed else {}))
         pending_signals = still_pending
         equity = nav()
         max_open = max(max_open, len(positions))
@@ -332,7 +464,7 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
         if at.time() == time(15) or at == right:
             if at.date() not in calendar:
                 continue
-            expected_mark = at if at.time() == time(15) else last_market_open_before(at, calendar)
+            expected_mark = at if at.time() == time(15) else last_slot(at, calendar)
             stale = [code for code, p in positions.items() if expected_mark and p['mark_at'] < expected_mark]
             row = {'date': at.date().isoformat(), 'at': at.isoformat(), 'cash': cash,
                    'market_value': equity - cash, 'equity': equity, 'daily_return': equity / previous_equity - 1,
@@ -349,7 +481,7 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
     last_market_day = max([d for d in calendar if left.date() <= d <= right.date()] or [left.date()])
     expected_final_mark = (datetime.combine(last_market_day, time(15), tzinfo=CHINA)
                            if right.date() > last_market_day or right.time() >= time(15)
-                           else last_market_open_before(right, calendar))
+                           else last_slot(right, calendar))
     stale_positions, open_rows = [], []
     for code, p in positions.items():
         value = p['units'] * p['mark']
@@ -404,14 +536,26 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
                'severe_adverse_trades': sum(t['max_adverse_return'] <= -severe for t in trades),
                'delayed_exits': sum(parse_time(t['exit_at']) > parse_time(t['exit_deadline']) for t in closed),
                'turnover_amount': sum(r['gross'] for r in ledger if r['action'] in ('buy', 'sell'))}
+    assumptions = {'cash_settlement': 'sale proceeds reusable for purchases immediately; T+1 applies to stock resale',
+                   'corporate_actions': 'reinvested-adjusted-equivalent-shares; fractional equivalents, not exact dividend ledger',
+                   'volume': 'both sides capped at 1% (configurable) of last completed raw five-minute bar volume',
+                   'missing_quotes': 'carry last observable mark; never force liquidation',
+                   'opening_quote_proxy': 'positive raw open and nonzero-volume bar certify a historical opening observation; zero-volume placeholders are missing quotes; completed-bar volume alone sizes orders',
+                   'priority': 'completed bars, sell orders by code, buy signals by publication/id/code',
+                   'intrabar': 'stop precedes take when ambiguous; execute no earlier than completed bar end',
+                   'capacity': 'reject signal at first executable entry if capacity/cash fails',
+                   'max_drawdown': 'daily closing equity; max_exposure also observed at five-minute slots'}
+    if confirmed:
+        assumptions.pop('opening_quote_proxy')
+        assumptions.update(
+            execution_mode=mode, confirmation_minutes=5,
+            cash_settlement='orders reserve available cash at interval start; sale proceeds available next interval; T+1 resale',
+            volume='participation_limit times the smaller of previous and actual raw interval share volume',
+            price='five-minute amount / shares VWAP proxy, not a guaranteed fill; slippage charged separately within fees',
+            limits='no buy on upper-limit touch; no sale on lower-limit touch; no fill on invalid VWAP or excluded trade day',
+            priority='interval-start reservations by publication/id/code; ledger books confirmed sales then buys',
+            intrabar='exclude entry interval extrema; stop before take; a trigger can only submit in a later interval',
+            capacity='one instruction per code per interval; reject at submission if no free slot or budget',
+            mark='completed interval close, official daily close when available at 15:00')
     return {'trades': trades, 'events': events, 'daily_equity': daily, 'metrics': metrics, 'ledger': ledger,
-            'open_positions': open_rows,
-            'assumptions': {'cash_settlement': 'sale proceeds reusable for purchases immediately; T+1 applies to stock resale',
-                            'corporate_actions': 'reinvested-adjusted-equivalent-shares; fractional equivalents, not exact dividend ledger',
-                            'volume': 'both sides capped at 1% (configurable) of last completed raw five-minute bar volume',
-                            'missing_quotes': 'carry last observable mark; never force liquidation',
-                            'opening_quote_proxy': 'positive raw open and nonzero-volume bar certify a historical opening observation; zero-volume placeholders are missing quotes; completed-bar volume alone sizes orders',
-                            'priority': 'completed bars, sell orders by code, buy signals by publication/id/code',
-                            'intrabar': 'stop precedes take when ambiguous; execute no earlier than completed bar end',
-                            'capacity': 'reject signal at first executable entry if capacity/cash fails',
-                            'max_drawdown': 'daily closing equity; max_exposure also observed at five-minute slots'}}
+            'open_positions': open_rows, 'assumptions': assumptions}

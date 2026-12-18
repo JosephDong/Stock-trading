@@ -69,7 +69,13 @@ def load_price_data(client, code, start, end):
     ipo = basic[0].get('ipoDate') if basic else None
     if not ipo:
         raise ValueError('missing_ipo_metadata')
-    bars = adjusted_bars(raw, daily, adjusted)
+    if getattr(client, 'adjust_on_open', False):
+        # Use only opening prices for the day's adjustment factor. Day-end prices
+        # remain in daily_map for the closing mark, never as a fill prerequisite.
+        bars = adjusted_bars(raw, [{**r, 'close': r['open']} for r in daily],
+                             [{**r, 'close': r['open']} for r in adjusted])
+    else:
+        bars = adjusted_bars(raw, daily, adjusted)
     daily_map = {row['date']: row for row in daily}
     unsupported = set()
     if ipo >= start.date().isoformat():

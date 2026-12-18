@@ -28,8 +28,8 @@ def whitelisted(text, config):
     return bool(classify(text, config)) and any(term.lower() in text.lower() for term in config["subject_terms"])
 
 
-def fetch_page(cursor, count, config):
-    cache = ROOT / "data/raw/news" / (str(cursor) + "_" + str(count) + ".json")
+def fetch_page(cursor, count, config, cache_dir=None):
+    cache = (cache_dir or ROOT / "data/raw/news") / (str(cursor) + "_" + str(count) + ".json")
     if cache.exists():
         return read_json(cache)["response"]["data"]["roll_data"]
     params = {"appName": "CailianpressWeb", "os": "web", "sv": "7.7.5", "last_time": str(cursor), "refresh_type": "1", "rn": str(count)}

@@ -1,5 +1,11 @@
 # A 股新闻事件交易试验
 
+## 直接使用已训练模型
+
+[下载策略 A V4 离线模型](https://github.com/JosephDong/Stock-trading/releases/download/v0.5.0/strategy-a-v4.zip) · [中文说明](models/v4/README.md) · [权重 JSON](models/v4/model.json)
+
+解压后在 `strategy-a-v4` 目录执行 `python score.py example_news.json --features`。独立包使用 Python 3.8 及以上版本的标准库。它包含已训练的 29 因子模型、新闻解析与评分代码、虚构示例和校验文件，无需获取历史训练库。模型供离线研究，验证期账户决定为现金，未启用交易。
+
 ## 第四版 · 增量训练、入场等待和模拟成交复核
 
 研究配置见 `configs/research_v4.json`。原窗口沿用 2023-12-10 至 2025-12-10。财联社原始电报缓存与新增定时页面合并后，按发布时间和当时的证券简称识别公司，排除超时改稿、重复与身份冲突。验证与检验均排除原先筛过的新闻。额外的 2026 年 1 至 5 月样本只做一次时间外检验。样本偏向特定时段，不代表市场全量。

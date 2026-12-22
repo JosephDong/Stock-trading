@@ -1,10 +1,33 @@
 """Bounded market-data access for the incremental experiment."""
-from datetime import timedelta
+from datetime import time, timedelta
 from hashlib import sha256
 
 from .common import ROOT, parse_time
 from .labels import news_baseline
 from .market import MarketClient, adjusted_bars
+
+
+_BAR = timedelta(minutes=5)
+_SESSION_STARTS = frozenset(time(minute // 60, minute % 60)
+                            for opening in (9 * 60 + 30, 13 * 60)
+                            for minute in range(opening, opening + 120, 5))
+
+
+def _session_bars(rows):
+    """Keep one observation per regular five-minute slot, including the closing auction.
+
+    Filter before adjustment, coverage checks and volume caps so a post-close
+    print can neither replace a missing slot nor size the next opening order.
+    """
+    slots = {}
+    for row in rows:
+        start = row['start']
+        if start.time() not in _SESSION_STARTS or row['end'] - start != _BAR:
+            continue
+        if start in slots and slots[start] != row:
+            raise ValueError('Conflicting five-minute observations at ' + start.isoformat())
+        slots[start] = row
+    return [slots[start] for start in sorted(slots)]
 
 
 class SplitMarketClient(MarketClient):
@@ -62,7 +85,7 @@ def price_windows(news, market_end, buffer_days):
 
 
 def load_price_data(client, code, start, end):
-    raw = client.bars(code, start, end)
+    raw = _session_bars(client.bars(code, start, end))
     daily = client.daily(code, start, end)
     adjusted = client.daily(code, start, end, '1')
     basic = client.cached('basic', code, 'query_stock_basic', code=code)
@@ -124,7 +147,7 @@ def covered_samples(news, client, market_days, upper, execution):
                     continue
                 name = day.isoformat()
                 meta = daily.get(name)
-                if not meta or (meta.get('tradestatus') == '1' and count.get(name, 0) != 48):
+                if not meta or (meta.get('tradestatus') == '1' and count.get(name, 0) != len(_SESSION_STARTS)):
                     gaps.append(name)
             events = {**base, 'status': 'partial' if gaps else 'available', 'reason': '',
                       'bars': len(bars), 'gap_days': gaps, 'price_through': right_date.isoformat()}

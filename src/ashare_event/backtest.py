@@ -18,10 +18,16 @@ def rule_grid(config):
     return result
 
 
-def price_limit(code, day):
+def price_limit(code, day, trade_date=None):
     if code.startswith(("sh.688", "sz.300", "sz.301")):
         return 0.20
-    return 0.05 if day.get("isST") == "1" else 0.10
+    # The revised Shanghai and Shenzhen main-board ST limit took effect
+    # on 2026-07-06. Some historical daily maps store the date only as a key.
+    if day.get("isST") == "1":
+        when = str(trade_date or day.get("date") or "")
+        if not code.startswith(("sh.60", "sz.00")) or when < "2026-07-06":
+            return 0.05
+    return 0.10
 
 
 def limit_price(previous_close, ratio):
@@ -38,7 +44,7 @@ def can_trade(sample, index, side):
     previous = float(day.get("preclose") or 0)
     if previous <= 0:
         return False
-    ratio = price_limit(sample["candidate"]["code"], day)
+    ratio = price_limit(sample["candidate"]["code"], day, bar["start"].date())
     bound = limit_price(previous, 1 + ratio if side == "buy" else 1 - ratio)
     return bar["open"] < bound - 0.001 if side == "buy" else bar["open"] > bound + 0.001
 
@@ -50,7 +56,7 @@ def commission(amount, config):
 def execution_price(sample, index, side, config):
     bar = sample["raw_bars"][index]
     day = sample["daily"][bar["start"].strftime("%Y-%m-%d")]
-    ratio = price_limit(sample["candidate"]["code"], day)
+    ratio = price_limit(sample["candidate"]["code"], day, bar["start"].date())
     previous = float(day["preclose"])
     if side == "buy":
         return min(bar["open"] * (1 + config["slippage"]), limit_price(previous, 1 + ratio))

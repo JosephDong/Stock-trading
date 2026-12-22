@@ -91,7 +91,7 @@ def decide(events, model, mode, maximum):
     return decisions, scores
 
 
-def evaluate(division, model, mode, delay, settings, stress=False):
+def evaluate(division, model, mode, delay, settings, stress=False, *, rule=None):
     cfg, execution, training = settings
     if stress:
         execution = {**execution, 'slippage': cfg['stress_slippage']}
@@ -108,7 +108,8 @@ def evaluate(division, model, mode, delay, settings, stress=False):
             if not s or s['coverage']['gap_days']:
                 gaps.append(key)
     account = {**cfg['account'], 'market_days': calendar, 'severe_loss_threshold': cfg['risk_minimum']}
-    result = run_account(samples, rule_for(delay, training), execution, account, left, end-timedelta(microseconds=1))
+    result = run_account(samples, rule if rule is not None else rule_for(delay, training),
+                         execution, account, left, end-timedelta(microseconds=1))
     account_audit(result)
     m = result['metrics']
     severe_amount = sum(-t['net_profit'] for t in result['trades'] if t['status']=='closed' and

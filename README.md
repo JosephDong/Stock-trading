@@ -2,6 +2,46 @@
 
 ## 直接使用已训练模型
 
+[下载策略 A V5 离线模型](https://github.com/JosephDong/Stock-trading/releases/download/v0.6.0/strategy-a-v5.zip) · [中文说明](models/v5/README.md) · [权重 JSON](models/v5/model.json)
+
+解压后进入 `strategy-a-v5` 目录，执行 `python score.py example_news.json --features`。独立包只用 Python 3.8 及以上版本的标准库，提供虚构样例。评分器没有实盘下单功能。研究账户保持空仓，不能据此判断策略能稳定盈利。
+
+**V5 在新增的时间外检验中表现逊于 V4。** 发布包用于复核研究过程。请按训练截止期区分以下两个版本。
+
+| 包 | 训练事件数 | 样本边界 |
+|---|---:|---|
+| [V5 检验版](models/v5/README.md) | 1,620 | 2026 年 5 月底以前的新闻，用后续新样本做一次历史检验 |
+| [V5 追加重训包](https://github.com/JosephDong/Stock-trading/releases/download/v0.6.0/strategy-a-v5-next.zip) · [参数](models/v5-next/model.json) | 1,868 | 检验归档后纳入 248 条新标签，重新估计 29 个权重，尚无独立成绩 |
+
+追加重训包解压后进入 `strategy-a-v5-next` 目录，执行相同命令。项目源码中的 `models/v5-next` 只保存其权重及说明，可运行 `python scripts/build_v5_release.py strategy-a-v5-next.zip --directory models/v5-next` 重建独立包。
+
+## 第五版 · 开盘等待与滚动重训
+
+将已观察过的历史样本纳入开发。先在五个时间段上滚动比较三轮方案，另用同样信号诊断延迟入场的影响。2026 年 1 至 5 月只参与开发复核和选模后的最终重训。6 月 22 日至 11 月 30 日的新批次只在锁定模型后检验，原始快讯、行情和逐笔账本均保留在本地。
+
+| 方案 | 入场限制 | 训练内容 |
+|---|---|---|
+| R1，本版发布 | 新闻发布至少 180 自然分钟后 | 1,620 个事件、1,621 个组合，重新拟合 29 个因子、均值、尺度及门槛 |
+| R2 | 同上，且开盘后至少等 30 分钟 | 根据实际可交易时段重新生成盈亏和风险标签 |
+| R3 | 同 R2 | 增加开盘跳空、开盘至今涨幅、距已见高点回撤、相对成交均价涨幅、振幅及缺失标记 |
+
+三轮均采用按事件加权的岭回归，惩罚参数 10，保留达到训练得分第 75 百分位的候选。五分钟区间完成后才确认模拟成交。沿用 T+1、3% 止盈、2% 止损和 144 自然小时持有上限，遇无法卖出的交易日记录延期。五分钟均价无法还原排队与真实成交。定时采样覆盖有限，历史简称可能被回填，同股 30 天新闻计数在各批次首月存在截断。
+
+从源码重建离线包可执行 `python scripts/build_v5_release.py strategy-a-v5.zip`。研究管线另外依赖未公开的历史快照、行情清单、旧版参数和关系档案。具备这些输入时，在项目根目录将 `src` 和项目根目录加入 `PYTHONPATH` 后，依次运行以下命令。训练和行情访问均检查实验状态，复用已打开的盲测只能重放。
+
+```powershell
+python -m scripts.v5_collect
+python -m scripts.v5_train
+python -m scripts.v5_test all
+python -m scripts.v5_report
+```
+
+如需复核额外的正分门槛，可在锁定后运行 `python -m scripts.v5_abstain`。该诊断只使用旧开发阶段。运行 `python -m scripts.v5_update` 前必须先完成独立检验，程序会另存追加重训结果。此后该批样本只能作为已观察数据使用。
+
+交易时段和风险警示股票的价格限制按交易日处理，参见[上交所 2026 年交易规则修订说明](https://star.sse.com.cn/aboutus/mediacenter/hotandd/c/c_20260424_10816474.shtml)和[深交所风险警示板通知](https://www.szse.cn/lawrules/service/member/t20260630_621404.html)。历史实验的严格源码校验需使用对应版本及原始本地快照。
+
+## 上一版离线模型
+
 [下载策略 A V4 离线模型](https://github.com/JosephDong/Stock-trading/releases/download/v0.5.0/strategy-a-v4.zip) · [中文说明](models/v4/README.md) · [权重 JSON](models/v4/model.json)
 
 解压后在 `strategy-a-v4` 目录执行 `python score.py example_news.json --features`。独立包使用 Python 3.8 及以上版本的标准库。它包含已训练的 29 因子模型、新闻解析与评分代码、虚构示例和校验文件，无需获取历史训练库。模型供离线研究，验证期账户决定为现金，未启用交易。

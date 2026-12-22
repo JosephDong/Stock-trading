@@ -63,7 +63,7 @@ def _interval_fill(feed, index, side, confirmed_at, cfg):
             not _valid_candle(raw, day) or not can_trade(feed, index, side)):
         return None
     previous = float(day['preclose'])
-    ratio = price_limit(feed['candidate']['code'], day)
+    ratio = price_limit(feed['candidate']['code'], day, raw['start'].date())
     floor, ceiling = limit_price(previous, 1 - ratio), limit_price(previous, 1 + ratio)
     if raw['low'] < floor - 1e-6 or raw['high'] > ceiling + 1e-6:
         return None
@@ -158,6 +158,10 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
     if mode not in ('opening_proxy', 'interval_confirmed'):
         raise ValueError('Unknown account execution mode: ' + str(mode))
     confirmed = mode == 'interval_confirmed'
+    open_wait = rule.get('open_wait', 0)
+    if open_wait not in (0, 15, 30, 60):
+        raise ValueError('open_wait must be 0, 15, 30 or 60 minutes')
+    first_buy = (datetime.min.replace(hour=9, minute=30) + timedelta(minutes=open_wait)).time()
     last_slot = _last_confirmation if confirmed else last_market_open_before
     if confirmed and not 0 < cfg['participation_limit'] <= 1:
         raise ValueError('Interval participation limit must be in (0, 1]')
@@ -211,6 +215,9 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
         signal_hours = rule.get('entry_signal_hours')
         if signal_hours is not None:
             expiry = min(expiry, pub + timedelta(hours=signal_hours))
+        # Keep the original expiry used by label_pairs, even for delayed entries.
+        if open_wait and first is not None:
+            target = max(first, datetime.combine(first.date(), first_buy, tzinfo=CHINA))
         event = {'news_id': news['id'], 'event_group': news.get('event_group', news['id']),
                  'title': news.get('title', ''), 'published_at': pub.isoformat(),
                  'code': candidate['code'], 'name': candidate.get('name', candidate['code']),
@@ -372,6 +379,11 @@ def run_account(samples, rule, execution_config, account_config, start=None, end
             if at > signal['expiry'] or (rule.get('entry_signal_hours') is not None and
                     at >= signal['pub'] + timedelta(hours=rule['entry_signal_hours'])):
                 event.update(status='unfilled', reason='entry_expired')
+                continue
+            # A pending order can cross a session boundary. Apply the same
+            # wait to each new day's buy retries, leaving T+1 exits untouched.
+            if open_wait and order_at.time() < first_buy:
+                still_pending.append(signal)
                 continue
             if code in (occupied if confirmed else positions):
                 event.update(status='skipped', reason='already_held_no_add_no_deadline_reset')

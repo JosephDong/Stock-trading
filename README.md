@@ -2,6 +2,41 @@
 
 ## 直接使用已训练模型
 
+[下载 V6 历史回放版](https://github.com/JosephDong/Stock-trading/releases/download/v0.7.0/strategy-a-v6.zip) · [下载 V6 追加重训版](https://github.com/JosephDong/Stock-trading/releases/download/v0.7.0/strategy-a-v6-next.zip)
+
+解压进入对应文件夹，运行 `python score.py example_news.json --features`。评分器只需 Python 3.8 及以上版本的标准库。两个版本都仅供历史研究，均不下单。V6 在新增新闻的回放中没有通过风险条件，研究账户继续空仓。
+
+| 版本 | 训练事件数 | 新闻和股票组合 | 因子数 | 使用边界 |
+|---|---:|---:|---:|---|
+| [V6 历史回放版](models/v6/README.md) | 2,690 | 2,692 | 30 | 截至 2026 年 6 月 22 日前已成熟的标签 |
+| [V6 追加重训版](models/v6-next/README.md) | 3,103 | 3,105 | 31 | 后续复核结束后纳入 413 个组合，尚未独立检验 |
+
+## 第六版 · 扩样与重亏风险
+
+补充不同采样时段的财联社快讯，跨批去重，并记录采样与修订时间。新增新闻对应已观察的市场时期。即使文章、正文和事件编号无重合，也不能将这次复核当作独立的未来检验。
+
+三轮分别评估扩大样本、加入经营披露与交易前行情、单独预测成交后的净收益和重亏概率。最后一种方案降低同日集中成交的训练权重。五段滚动比较结束后，按预设条件保留第一轮的岭回归方案。两份发布权重都使用该方案。新增的十个经营披露特征供第二、三轮研究使用。样本增大后，通过最低支持度的既有因子也会增加。
+
+历史模拟按发布后至少 180 自然分钟、五分钟区间成交确认、T+1、3% 止盈、2% 止损和 144 自然小时上限执行。受阻卖出可延期。区间均价和复权等价份额无法还原实盘排队、分红和税务。模型分数不代表获利概率。
+
+已有项目源码时可执行以下命令重建独立包。输出文件需要使用空闲路径。
+
+```powershell
+python scripts/build_v6_release.py strategy-a-v6.zip
+python scripts/build_v6_release.py strategy-a-v6-next.zip --directory models/v6-next
+```
+
+完整研究依赖本地新闻与行情快照、旧版标签、关系表及校验档案。具备输入后，设置 `PYTHONPATH` 包含项目根目录和 `src`，按顺序运行以下命令。重复执行已结束的实验时只核对或重放现有阶段。
+
+```powershell
+python -m scripts.v6_collect
+python -m scripts.v6_cycle all
+python -m scripts.v6_update
+python -m scripts.v6_report
+```
+
+## V5 历史版本
+
 [下载策略 A V5 离线模型](https://github.com/JosephDong/Stock-trading/releases/download/v0.6.0/strategy-a-v5.zip) · [中文说明](models/v5/README.md) · [权重 JSON](models/v5/model.json)
 
 解压后进入 `strategy-a-v5` 目录，执行 `python score.py example_news.json --features`。独立包只用 Python 3.8 及以上版本的标准库，提供虚构样例。评分器没有实盘下单功能。研究账户保持空仓，不能据此判断策略能稳定盈利。

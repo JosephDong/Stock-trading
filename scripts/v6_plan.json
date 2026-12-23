@@ -1,0 +1,25 @@
+{
+  "id": "A6-extra-01",
+  "splits": ["train", "validation", "holdout", "forward", "repeat"],
+  "bounds": ["2024-01-01","2025-02-21","2025-09-15","2026-01-01","2026-06-22","2026-12-19"],
+  "folds": ["2024-06-01", "2024-09-01", "2024-12-01", "2025-02-21", "2025-09-15"],
+  "signal_reserve_days": 14,
+  "market_buffer_days": 18,
+  "publication_delay": 180,
+  "included_quantile": 0.75,
+  "alpha": 10,
+  "min_support": 8,
+  "hurdle": {"mean_alpha":100,"logit_alpha":10,"upper_return":0.10,"severe_cost":0.05,"min_severe":8},
+  "variants": {
+    "V5":"Original V5 R1 fitted only on older exposed articles with mature labels.",
+    "R1":"Same procedure as V5 on old plus supplemental examples.",
+    "R2":"R1 plus operating disclosures, prior reaction, turnover and realized stock volatility.",
+    "R3":"R2 inputs. Fit returns and severe downside only on entries that could be executed. Inverse square root weighting of entry-day clusters. Score equals expected net return with positive tail capped at 10% minus 5 percentage points times estimated probability of severe loss."
+  },
+  "selection":"R1 starts. R2 then R3 must beat incumbent risk on >=3 of five rolling historical blocks, improve mean risk by more than one paired SE, have no higher pooled severe fraction and complete settlement and at least 20 closed trades. No switching in 2026.",
+  "min_development_trades":20,
+  "min_confirmation_trades":15,
+  "comparison":"Same retrospective time periods and new distinct articles. Evaluate the preselected challenger against V5 on the repeat batch. No independent temporal test claimed.",
+  "gate":"Only eligible for further simulation if both 2026 blocks have >=15 traded events, complete settlement, positive risk with base and doubled slippage, no higher severe rate and both repeat bootstrap excess return intervals above zero.",
+  "bootstrap_blocks":[5,10],"bootstrap_repeats":4000,"seed":20261223
+}

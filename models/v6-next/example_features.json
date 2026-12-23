@@ -1,0 +1,47 @@
+{
+  "events": [
+    {
+      "id": "demo-1",
+      "candidates": [
+        {
+          "code": "sz.000000",
+          "name": "示例精工",
+          "eligible": true,
+          "features": {
+            "positive_delta": 1.0,
+            "actor": 1.0,
+            "binding_order": 1.0,
+            "commercialization": 0.0,
+            "revenue_channel": 1.0,
+            "supplier_role": 1.0,
+            "customer_access": 0.0,
+            "quantified_business": 1.0,
+            "relative_materiality": 0.75,
+            "materiality_missing": 0.0,
+            "near_term": 0.3,
+            "novelty": 1.0,
+            "framework_only": 0.0,
+            "uncertainty": 0.0,
+            "cash_commitment": 0.0,
+            "early_stage": 0.0,
+            "issuer_announcement": 1.0,
+            "investor_qa": 0.0,
+            "weekend_release": 1.0,
+            "profit_yoy_floor": 0.0,
+            "profit_yoy_missing": 1.0,
+            "profit_forecast": 0.0,
+            "order_revenue_ratio": 0.15,
+            "order_revenue_missing": 0.0,
+            "buying_days": 0.0,
+            "buying_days_missing": 1.0,
+            "confirmed_delivery": 1.0,
+            "pending_execution": 0.0,
+            "cashflow_warning": 0.0,
+            "issuer_news_30d": 0.0,
+            "issuer_repeat_30d": 0.0
+          }
+        }
+      ]
+    }
+  ]
+}

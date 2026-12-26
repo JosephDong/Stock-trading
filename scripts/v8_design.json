@@ -1,0 +1,28 @@
+{
+  "study": "V8-intraday-01",
+  "purpose": "Retrospective research on distinct articles in overlapping market dates. No live activation.",
+  "splits": ["train", "validation", "holdout", "forward", "repeat"],
+  "reserve_days": 14,
+  "buffer_days": 18,
+  "timing": {"slow":180, "observed":5},
+  "timing_origin": "slow from publication, observed from scheduled archive cutoff. Signal creation plus 5 minutes, first complete interval, T+1 and actual unfilled orders. No claim of verified historical delivery latency.",
+  "universe": "All legacy eligible pairs plus direct evidence matches on ALL retained articles. No outcome pre-filter. Preserve dual membership.",
+  "models": {
+    "old_slow": "V6 historical R1 on legacy, 180 minutes from publication",
+    "old_fast": "Identical R1 signals on legacy, 5 minutes after archive cutoff",
+    "all_slow": "All union candidates by expert rank up to account limits, 180 minutes after publication",
+    "all_fast": "Same all-union ranking, 5 minutes after cutoff",
+    "direct": "Direct evidence matches with no fitted threshold, 5 minutes after cutoff",
+    "pooled": "R1 retrained on historical V7 fixed labels and new mature V8 observed labels, same 37 inputs and threshold procedure",
+    "clock": "Pooled plus publication session indicators across vintage and intraday batches, with unchanged support and regularization"
+  },
+  "clock_features": ["morning_release", "lunch_release", "afternoon_release"],
+  "primary": "clock",
+  "reference": "pooled",
+  "train": "2024 through 2025-02-20 reserved for new label seed. Next two blocks diagnostic. No choice made from review returns. Refit before each block including second review, only on previously completed blocks. Preserve both pre-review models and final exploratory refit.",
+  "target": "Budget-normalized net P&L after costs and existing excess loss penalties. Exclude entire group if any unresolved. Alpha 10, support 8, training quantile 0.75.",
+  "review": ["forward","repeat"],
+  "min_review_events": 15,
+  "gate": "Both review blocks with at least 15 filled events each, no unresolved coverage, open or late exits, positive normal and stressed risk and higher risk score than pooled, non-increasing severe rate. Otherwise retain cash. Even passing is only a case for future paper testing.",
+  "severe_loss": 0.05
+}

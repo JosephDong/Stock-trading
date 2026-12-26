@@ -1,6 +1,34 @@
 # A 股新闻事件交易试验
 
-## 直接使用已训练模型
+## V8 盘中新闻与时段重训
+
+[下载 V8 历史回放版](https://github.com/JosephDong/Stock-trading/releases/download/v0.8.0/strategy-a-v8.zip) · [下载 V8 追加重训版](https://github.com/JosephDong/Stock-trading/releases/download/v0.8.0/strategy-a-v8-next.zip) · [查看历次发布](https://github.com/JosephDong/Stock-trading/releases)
+
+解压并进入包内目录，运行 `python score.py example_news.json --features`。独立包只需 Python 3.8 或以上的标准库。模型只供离线研究，不下单。**本轮未通过预设的收益和样本量要求，模拟策略仍保持空仓。**
+
+| 版本 | 事件 | 新闻与股票组合 | 新增盘中组合 | 入模因子 | 用途 |
+|---|---:|---:|---:|---:|---|
+| [回放版](models/v8/README.md) | 2,757 | 2,759 | 67 | 34 | 2026 年 6 月 22 日前已成熟的标签，用于第二段复核 |
+| [追加重训版](models/v8-next/README.md) | 3,197 | 3,199 | 94 | 34 | 纳入第二段后的研究权重，尚未独立检验 |
+
+从 704 个交易日的 1,408 页历史快讯中，排除旧稿、重复和时间不合格记录后，保留 26,879 条。新旧规则独立筛选后共 104 条候选，其中 10 条位于分段末尾的 14 天结算缓冲期。其余 94 条取得可用标签。模型逐段重训，比较只加入新样本及进一步加入上午、午休、下午发布标记的效果。严格主体规则在 2026 年两段中没有产生信号。
+
+| 2026 年时段模型 | 信号 | 成交 | 重亏 | 扣费后模拟净盈亏 |
+|---|---:|---:|---:|---:|
+| 1 月 1 日至 6 月 21 日 | 8 | 4 | 0 | −283.60 元 |
+| 6 月 22 日至 12 月 18 日 | 8 | 5 | 0 | −18.58 元 |
+
+每段单独以 10 万元启动，单事件预算 1 万元，最多持仓 5 只。采样时点后至少等待 5 分钟，再用完整的五分钟区间确认成交。T+1，止盈 3%，止损 2%，持有上限 144 自然小时，受限无法卖出时如实延期。单笔损失达到投入的 5% 计为重亏。历史采样时刻不能证明当时已经收到消息，市场日期与旧研究重叠。成交数低于每段 15 个事件的门槛，零重亏不能证明安全。
+
+### V7 退出时间复核
+
+对已有样本比较开盘等待与计划退出时点，并按多种退出规则重算策略 A 的训练目标。未发现跨期稳定改善。额外检查发现，把计划时限缩至 96 小时并筛除缺乏退出余量的信号，2026 年少亏 6,216.11 元，2024 至 2025 年却多亏 1,346.38 元。该规则没有启用。
+
+### 复核与下载范围
+
+源码含 V7、V8 实验程序、设计参数、测试、模型和示例。原始新闻、行情、使用档案与逐笔记录留在本地。完整回放需要相应的历史档案和前代实验凭据。具备这些文件时，依次运行 `python -m scripts.v8_collect --cached-only`、`python -m scripts.v8_data`、`python -m scripts.v8_cycle`、`python -m scripts.v8_audit`、`python -m scripts.v8_report`。独立包的评分无需这些私有数据。
+
+## V6 历史版本
 
 [下载 V6 历史回放版](https://github.com/JosephDong/Stock-trading/releases/download/v0.7.0/strategy-a-v6.zip) · [下载 V6 追加重训版](https://github.com/JosephDong/Stock-trading/releases/download/v0.7.0/strategy-a-v6-next.zip)
 

@@ -1,0 +1,23 @@
+{
+  "id": "v9-clock-01",
+  "role": "Retrospective distinct news, overlapping market dates. Research only.",
+  "inputs": "New V9 archive only for evaluation. Retain V8 legacy or precise direct pairs plus newly attributed deliveries. Keep attribution failures as diagnostics. No price selection.",
+  "splits": ["train","validation","holdout","forward","repeat"],
+  "review": ["forward","repeat"],
+  "reserve_days": 14,
+  "buffer_days": 18,
+  "min_events": 15,
+  "variants": {
+    "base": "Exact archived V8 clock predictor frozen before this historical segment",
+    "refit": "Same method, expanding window with earlier fully resolved V9 outcomes",
+    "lag": "Refit plus an indicator for known intraday observation time and elapsed minutes divided by 90, zero when unknown",
+    "all": "All eligible pairs in expert order capped at three per event"
+  },
+  "timing": "At least 5 minutes after the archive observation, next eligible 5-minute interval. T+1. TP 3%, SL 2%, maximum 144 natural hours, disclose forced delays.",
+  "risk": "Same aggregate risk as V8. A severe loss is at least 5 percent of invested cash. Locked comparison of lag against refit and base. No variant chosen on review periods.",
+  "gate": "No price access if either review cohort has fewer than 15 eligible events. For a positive research signal, each of the three fitted arms needs 15 fills, no missing coverage or incomplete settlement, and no deadline overrun in both reviews at both slippages. Lag requires positive risk above both references without an increase in severe rate. No real orders.",
+  "new_features": ["observed_intraday","observation_lag"],
+  "alpha": 10,
+  "min_support": 8,
+  "quantile": 0.75
+}

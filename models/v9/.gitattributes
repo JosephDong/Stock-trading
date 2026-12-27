@@ -1,0 +1,2 @@
+* text eol=lf
+model.json -text whitespace=cr-at-eol

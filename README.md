@@ -1,5 +1,27 @@
 # A 股新闻事件交易试验
 
+## V9 新增盘中样本与采样延迟
+
+[下载 V9 历史回放版](https://github.com/JosephDong/Stock-trading/releases/download/v0.9.0/strategy-a-v9.zip) · [下载 V9 追加重训版](https://github.com/JosephDong/Stock-trading/releases/download/v0.9.0/strategy-a-v9-next.zip) · [历次版本](https://github.com/JosephDong/Stock-trading/releases)
+
+解压后进入包内文件夹，运行 `python -B -I -S score.py example_news.json --features`。独立包只需 Python 3.9 及以上版本的标准库。模型仅供离线评分，不下单。输入和时间要求见[回放版说明](models/v9/README.md)和[追加版说明](models/v9-next/README.md)。
+
+新增 2,476 页快讯，保留 18,452 条。107 条候选新闻对应 108 个可用的新闻与股票组合。逐段更新权重，并检验是否有采样记录、采样距离发布时间多久这两个因子。回放版含 2,824 个训练组合，追加版含 3,307 个组合，均有 36 个因子。追加版尚未独立验证。
+
+2026 年两个阶段分别从 10 万元起步，按扣费后平仓金额相加。重亏指单笔亏损达到投入本金的 5%。
+
+| 方案 | 平仓 | 重亏 | 净盈亏元 | 双倍滑点元 |
+|---|---:|---:|---:|---:|
+| V8 时段模型 | 30 | 4 | −2,421.45 | −2,915.86 |
+| 只增加训练样本 | 33 | 1 | +231.40 | −279.72 |
+| 加样并引入采样延迟 | 35 | 1 | +552.11 | −9.77 |
+
+**未通过复核，保持空仓。** 延迟方案第一段只成交 11 笔，第二段净亏 503.26 元。两段时间与既往研究重合。历史页面采样不能证明实际推送时间。上表为各阶段开始前的模型在同一批候选上的模拟，不能用来评价追加重训版。
+
+从采样后至少等 5 分钟，再用完整的五分钟区间确认成交。模拟账户遵守 T+1，单事件预算 1 万元，最多同时持有 5 只。止盈 3%，止损 2%，持有上限 144 自然小时，遇到无法成交的情况会延期。单边滑点按 0.1% 和 0.2% 分别回放。
+
+公开源码包含程序、配置、合成测试、样例和模型。完整回放另需私有的历史快讯、行情及前序训练凭据。具备上述档案时，先执行 `python -m scripts.v9_collect --verify`，再按顺序运行 `scripts.v9_data`、`scripts.v9_cycle`、`scripts.v9_audit`、`scripts.v9_report` 模块。可用 `python -B -I -S scripts/build_v9_release.py strategy-a-v9.zip --directory models/v9` 从源码重建独立包。
+
 ## V8 盘中新闻与时段重训
 
 [下载 V8 历史回放版](https://github.com/JosephDong/Stock-trading/releases/download/v0.8.0/strategy-a-v8.zip) · [下载 V8 追加重训版](https://github.com/JosephDong/Stock-trading/releases/download/v0.8.0/strategy-a-v8-next.zip) · [查看历次发布](https://github.com/JosephDong/Stock-trading/releases)
